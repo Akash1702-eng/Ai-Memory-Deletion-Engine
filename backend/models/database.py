@@ -3,6 +3,7 @@ Minimal local SQLite database for model version tracking and training data manag
 """
 
 import os
+import re
 import sqlite3
 import json
 import uuid
@@ -109,6 +110,88 @@ def init_local_db(force: bool = False):
     );
     """)
 
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS pdf_documents (
+        id TEXT PRIMARY KEY,
+        filename TEXT NOT NULL,
+        page_count INTEGER DEFAULT 0,
+        total_records INTEGER DEFAULT 0,
+        record_ids TEXT DEFAULT '[]',
+        raw_text TEXT,
+        summary TEXT DEFAULT '',
+        metadata TEXT DEFAULT '{}',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+    """)
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS chat_messages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        role TEXT NOT NULL,
+        content TEXT NOT NULL,
+        session_id TEXT DEFAULT 'default',
+        extra_data TEXT DEFAULT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+    """)
+
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS chat_sessions (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL DEFAULT 'New Chat',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+    """)
+
+    # Safe column migrations if table existed without summary/metadata/extra_data
+    try:
+        cursor.execute("ALTER TABLE chat_messages ADD COLUMN extra_data TEXT DEFAULT NULL")
+    except Exception:
+        pass
+    try:
+        cursor.execute("ALTER TABLE pdf_documents ADD COLUMN summary TEXT DEFAULT ''")
+    except Exception:
+        pass
+    try:
+        cursor.execute("ALTER TABLE pdf_documents ADD COLUMN metadata TEXT DEFAULT '{}'")
+    except Exception:
+        pass
+
+    # Backfill chat_sessions for any legacy chat_messages lacking session metadata
+    cursor.execute("""
+        SELECT DISTINCT m.session_id
+        FROM chat_messages m
+        LEFT JOIN chat_sessions s ON s.id = m.session_id
+        WHERE s.id IS NULL
+    """)
+    missing_sessions = [row[0] for row in cursor.fetchall() if row[0]]
+    for sid in missing_sessions:
+        cursor.execute(
+            "SELECT content FROM chat_messages WHERE session_id = ? AND role = 'user' ORDER BY id ASC LIMIT 1",
+            (sid,),
+        )
+        first_user = cursor.fetchone()
+        raw_title = (first_user[0] if first_user else "Previous Chat").strip()
+        title = _derive_chat_title(raw_title) if first_user else "Previous Chat"
+        cursor.execute(
+            "SELECT MIN(created_at), MAX(created_at) FROM chat_messages WHERE session_id = ?",
+            (sid,),
+        )
+        times = cursor.fetchone()
+        c_at = times[0] if times and times[0] else None
+        u_at = times[1] if times and times[1] else c_at
+        if c_at:
+            cursor.execute(
+                "INSERT OR IGNORE INTO chat_sessions (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
+                (sid, title, c_at, u_at),
+            )
+        else:
+            cursor.execute(
+                "INSERT OR IGNORE INTO chat_sessions (id, title) VALUES (?, ?)",
+                (sid, title),
+            )
+
     # Insert default compute_target = 'kaggle' if not exists
     cursor.execute("INSERT OR IGNORE INTO app_settings (key, value) VALUES ('compute_target', 'kaggle')")
 
@@ -193,15 +276,17 @@ def get_active_version() -> str:
 
 # ── Training Records ─────────────────────────────────────────────────────────
 
-def save_training_records(records: list[dict]):
-    """Save parsed CSV records to the database."""
+def save_training_records(records: list[dict], clear_existing: bool = True) -> list[int]:
+    """Save training records to the database. Returns list of inserted record IDs."""
     conn = get_db_connection()
     cursor = conn.cursor()
 
-    # Clear old records and stale forgotten markers
-    cursor.execute("DELETE FROM training_records")
-    cursor.execute("DELETE FROM forgotten_records")
+    if clear_existing:
+        # Clear old records and stale forgotten markers
+        cursor.execute("DELETE FROM training_records")
+        cursor.execute("DELETE FROM forgotten_records")
 
+    inserted_ids = []
     for rec in records:
         cursor.execute("""
         INSERT INTO training_records (question, answer, category, split)
@@ -212,10 +297,18 @@ def save_training_records(records: list[dict]):
             rec.get("category", "general"),
             rec.get("split", "train"),
         ))
+        if cursor.lastrowid:
+            inserted_ids.append(cursor.lastrowid)
 
     conn.commit()
     conn.close()
-    logger.info("Saved %d training records to database.", len(records))
+    logger.info("Saved %d training records to database (clear=%s).", len(records), clear_existing)
+    return inserted_ids
+
+
+def append_training_records(records: list[dict]) -> list[int]:
+    """Append new training records without deleting existing ones."""
+    return save_training_records(records, clear_existing=False)
 
 
 def get_training_records() -> list[dict]:
@@ -630,3 +723,434 @@ def verify_otp_code(email: str, otp: str) -> bool:
 
     conn.close()
     return False
+
+
+# ── PDF Document Tracking ────────────────────────────────────────────────────
+
+def save_pdf_document(doc_id: str, filename: str, page_count: int,
+                      total_records: int, record_ids: list[int],
+                      raw_text: str = "", summary: str = "",
+                      metadata: Optional[dict] = None):
+    """Record a PDF upload with its associated training record IDs and analysis metadata."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("""
+    INSERT OR REPLACE INTO pdf_documents
+        (id, filename, page_count, total_records, record_ids, raw_text, summary, metadata)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    """, (
+        doc_id, filename, page_count, total_records,
+        json.dumps(record_ids), raw_text if raw_text else "",
+        summary or "",
+        json.dumps(metadata or {}),
+    ))
+    conn.commit()
+    conn.close()
+    logger.info("Saved PDF document record: %s (%d pages, %d training records)",
+                filename, page_count, total_records)
+
+
+def get_pdf_documents() -> list[dict]:
+    """Return all uploaded PDF document records."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT id, filename, page_count, total_records, record_ids, summary, metadata, created_at "
+        "FROM pdf_documents ORDER BY created_at DESC"
+    )
+    rows = cursor.fetchall()
+    conn.close()
+    results = []
+    for row in rows:
+        d = dict(row)
+        try:
+            d["record_ids"] = json.loads(d.get("record_ids", "[]"))
+        except (json.JSONDecodeError, TypeError):
+            d["record_ids"] = []
+        try:
+            d["metadata"] = json.loads(d.get("metadata", "{}"))
+        except (json.JSONDecodeError, TypeError):
+            d["metadata"] = {}
+        results.append(d)
+    return results
+
+
+def get_pdf_document_by_id(doc_id: str) -> Optional[dict]:
+    """Return a single PDF document record by ID."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM pdf_documents WHERE id=?", (doc_id,))
+    row = cursor.fetchone()
+    conn.close()
+    if not row:
+        return None
+    d = dict(row)
+    try:
+        d["record_ids"] = json.loads(d.get("record_ids", "[]"))
+    except (json.JSONDecodeError, TypeError):
+        d["record_ids"] = []
+    try:
+        d["metadata"] = json.loads(d.get("metadata", "{}"))
+    except (json.JSONDecodeError, TypeError):
+        d["metadata"] = {}
+    return d
+
+
+def get_latest_pdf_document() -> Optional[dict]:
+    """Return the most recently uploaded PDF document with full raw text and metadata."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM pdf_documents ORDER BY created_at DESC LIMIT 1")
+    row = cursor.fetchone()
+    conn.close()
+    if not row:
+        return None
+    d = dict(row)
+    try:
+        d["record_ids"] = json.loads(d.get("record_ids", "[]"))
+    except (json.JSONDecodeError, TypeError):
+        d["record_ids"] = []
+    try:
+        d["metadata"] = json.loads(d.get("metadata", "{}"))
+    except (json.JSONDecodeError, TypeError):
+        d["metadata"] = {}
+    return d
+
+
+def delete_pdf_document(doc_id: str, delete_records: bool = True):
+    """Delete a PDF document record and optionally its associated training records."""
+    doc = get_pdf_document_by_id(doc_id)
+    if doc and delete_records and doc.get("record_ids"):
+        delete_training_records_by_ids(doc["record_ids"])
+
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM pdf_documents WHERE id=?", (doc_id,))
+    conn.commit()
+    conn.close()
+    logger.info("Deleted PDF document record: %s (delete_records=%s)", doc_id, delete_records)
+
+
+def get_pdf_document_records(doc_id: str) -> list[dict]:
+    """Return the training records created from a specific PDF document."""
+    doc = get_pdf_document_by_id(doc_id)
+    if not doc or not doc.get("record_ids"):
+        return []
+    return get_training_records_by_ids(doc["record_ids"])
+
+
+def is_pdf_document_forgotten(
+    doc: dict,
+    active_record_ids: Optional[set[int]] = None,
+    forgotten_ids: Optional[set[int]] = None,
+    forgotten_texts: Optional[list[str]] = None,
+) -> bool:
+    """
+    Determine whether an uploaded PDF document has been completely forgotten/unlearned.
+
+    Returns True when:
+    - The document had extracted training record IDs and none of those records remain
+      active in `training_records` (e.g. unlearned and moved to `forgotten_records` or deleted), OR
+    - The document has no active records linked and its filename matches forgotten texts.
+    Partially unlearned documents (where >= 1 record remains active) return False so
+    retained knowledge stays searchable while forgotten chunks/facts are filtered out.
+    """
+    if active_record_ids is None:
+        active_record_ids = {r["id"] for r in get_training_records()}
+    if forgotten_ids is None:
+        forgotten_ids = get_forgotten_record_ids()
+    if forgotten_texts is None:
+        forgotten_texts = get_forgotten_texts()
+
+    raw_ids = doc.get("record_ids") or []
+    doc_rids = set()
+    for rid in raw_ids:
+        try:
+            doc_rids.add(int(rid))
+        except (TypeError, ValueError):
+            continue
+
+    if doc_rids:
+        # Still active if any record from this document remains in training_records
+        if doc_rids & active_record_ids:
+            return False
+        # All extracted records are gone (unlearned/deleted)
+        return True
+
+    # Fallback for documents without record_ids: check filename match against forgotten texts
+    if forgotten_texts:
+        fname = (doc.get("filename") or "").strip().lower()
+        stem = fname.rsplit(".", 1)[0] if "." in fname else fname
+        stem_norm = re.sub(r"[^a-z0-9]+", " ", stem).strip()
+        if len(stem_norm) >= 4:
+            blob = " ".join(re.sub(r"[^a-z0-9]+", " ", t.lower()) for t in forgotten_texts)
+            if stem_norm in blob:
+                return True
+
+    return False
+
+
+def _partition_pdf_documents() -> tuple[list[dict], list[dict]]:
+    """
+    Partition uploaded PDF documents into `(active_docs, forgotten_docs)` in a single pass.
+
+    Documents whose extracted records were completely unlearned remain in `pdf_documents`
+    only as metadata for post-unlearning Evaluation audits and are excluded from active
+    chat context retrieval and summary generation.
+    """
+    docs = get_pdf_documents()
+    if not docs:
+        return [], []
+
+    active_record_ids = {r["id"] for r in get_training_records()}
+    forgotten_ids = get_forgotten_record_ids()
+    forgotten_texts = get_forgotten_texts()
+
+    active_docs: list[dict] = []
+    forgotten_docs: list[dict] = []
+    for d in docs:
+        if is_pdf_document_forgotten(
+            d,
+            active_record_ids=active_record_ids,
+            forgotten_ids=forgotten_ids,
+            forgotten_texts=forgotten_texts,
+        ):
+            forgotten_docs.append(d)
+        else:
+            active_docs.append(d)
+    return active_docs, forgotten_docs
+
+
+def get_active_pdf_documents() -> list[dict]:
+    """Return uploaded PDF documents that still have active (non-forgotten) records."""
+    active_docs, _ = _partition_pdf_documents()
+    return active_docs
+
+
+def get_forgotten_pdf_documents() -> list[dict]:
+    """Return uploaded PDF documents whose extracted records have been completely forgotten."""
+    _, forgotten_docs = _partition_pdf_documents()
+    return forgotten_docs
+
+
+def get_all_pdf_record_ids() -> list[int]:
+    """Return all training record IDs that originated from PDF uploads."""
+    docs = get_pdf_documents()
+    all_ids = []
+    for doc in docs:
+        all_ids.extend(doc.get("record_ids", []))
+    return all_ids
+
+
+# ── Chat Messages & Memory Persistence ──────────────────────────────────────
+
+def _derive_chat_title(text: str, max_len: int = 44) -> str:
+    """Create a clean, concise sidebar title from the first user message."""
+    import re
+    cleaned = re.sub(r"[*_`#>📎🗑️📊🧹🚀⚠️❌✅📄📑🛡️•]+", " ", text or "")
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    if not cleaned:
+        return "New Chat"
+    if len(cleaned) <= max_len:
+        return cleaned
+    return cleaned[: max_len - 1].rstrip() + "…"
+
+
+def ensure_chat_session(session_id: str, title: Optional[str] = None) -> dict:
+    """Create a chat session row if missing and return it."""
+    sid = (session_id or "default").strip() or "default"
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM chat_sessions WHERE id = ?", (sid,))
+    row = cursor.fetchone()
+    if not row:
+        clean_title = _derive_chat_title(title) if title else "New Chat"
+        cursor.execute(
+            "INSERT INTO chat_sessions (id, title) VALUES (?, ?)",
+            (sid, clean_title),
+        )
+        conn.commit()
+        cursor.execute("SELECT * FROM chat_sessions WHERE id = ?", (sid,))
+        row = cursor.fetchone()
+    conn.close()
+    return dict(row)
+
+
+def get_chat_sessions(limit: int = 50) -> list[dict]:
+    """Return all saved chat sessions ordered by most recently active."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT
+            s.id,
+            s.title,
+            s.created_at,
+            s.updated_at,
+            COUNT(m.id) AS message_count,
+            COALESCE(MAX(m.id), 0) AS last_msg_id
+        FROM chat_sessions s
+        LEFT JOIN chat_messages m ON m.session_id = s.id
+        GROUP BY s.id
+        HAVING message_count > 0
+        ORDER BY s.updated_at DESC, last_msg_id DESC
+        LIMIT ?
+    """, (limit,))
+    rows = cursor.fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+
+def delete_chat_session(session_id: str) -> None:
+    """Delete a chat session and all of its messages."""
+    sid = (session_id or "").strip()
+    if not sid:
+        return
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM chat_messages WHERE session_id = ?", (sid,))
+    cursor.execute("DELETE FROM chat_sessions WHERE id = ?", (sid,))
+    conn.commit()
+    conn.close()
+    logger.info("Deleted chat session %s.", sid)
+
+
+def save_chat_message(
+    role: str,
+    content: str,
+    session_id: str = "default",
+    extra_data: Optional[dict] = None,
+) -> int:
+    """Save a chat message to history and update session metadata."""
+    sid = (session_id or "default").strip() or "default"
+    extra_json = json.dumps(extra_data) if extra_data is not None else None
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        "INSERT INTO chat_messages (role, content, session_id, extra_data) VALUES (?, ?, ?, ?)",
+        (role, content, sid, extra_json),
+    )
+    msg_id = cursor.lastrowid
+
+    # Ensure session exists and update its title / timestamp
+    cursor.execute("SELECT title FROM chat_sessions WHERE id = ?", (sid,))
+    existing_session = cursor.fetchone()
+    derived = _derive_chat_title(content) if role == "user" else "New Chat"
+
+    if not existing_session:
+        cursor.execute(
+            "INSERT INTO chat_sessions (id, title, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)",
+            (sid, derived),
+        )
+    else:
+        if role == "user" and existing_session["title"] in ("New Chat", "Previous Chat") and derived != "New Chat":
+            cursor.execute(
+                "UPDATE chat_sessions SET title = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (derived, sid),
+            )
+        else:
+            cursor.execute(
+                "UPDATE chat_sessions SET updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (sid,),
+            )
+
+    conn.commit()
+    conn.close()
+    return msg_id
+
+
+def get_recent_chat_messages(session_id: str = "default", limit: int = 200) -> list[dict]:
+    """Retrieve recent chat history for a session in chronological order."""
+    sid = (session_id or "default").strip() or "default"
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT id, role, content, session_id, extra_data, created_at FROM ("
+        "    SELECT id, role, content, session_id, extra_data, created_at FROM chat_messages "
+        "    WHERE session_id = ? ORDER BY id DESC LIMIT ?"
+        ") ORDER BY id ASC",
+        (sid, limit),
+    )
+    rows = cursor.fetchall()
+    conn.close()
+    results = []
+    for r in rows:
+        item = dict(r)
+        raw_extra = item.pop("extra_data", None)
+        if raw_extra:
+            try:
+                item["extra_data"] = json.loads(raw_extra)
+            except (json.JSONDecodeError, TypeError):
+                item["extra_data"] = None
+        else:
+            item["extra_data"] = None
+        results.append(item)
+    return results
+
+
+def clear_chat_messages(session_id: str = "default") -> None:
+    """Clear chat messages (and session entry) for a session."""
+    sid = (session_id or "default").strip() or "default"
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM chat_messages WHERE session_id = ?", (sid,))
+    cursor.execute("DELETE FROM chat_sessions WHERE id = ?", (sid,))
+    conn.commit()
+    conn.close()
+    logger.info("Cleared chat messages for session %s.", sid)
+
+
+def delete_chat_message(message_id: int) -> bool:
+    """Delete a single chat message by its primary key ID."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM chat_messages WHERE id = ?", (message_id,))
+    deleted = cursor.rowcount > 0
+    conn.commit()
+    conn.close()
+    return deleted
+
+
+def save_chat_interaction_memory(question: str, answer: str, category: str = "chat_memory") -> Optional[int]:
+    """
+    Save or update an informative Q&A exchange into training_records so it becomes
+    a permanent, recallable memory across chats and can be fine-tuned or unlearned.
+    """
+    if not question or not answer or len(question.strip()) < 5 or len(answer.strip()) < 10:
+        return None
+
+    try:
+        conn = get_db_connection()
+        cursor = conn.cursor()
+
+        # Check if question already exists in training records
+        cursor.execute(
+            "SELECT id FROM training_records WHERE LOWER(question) = LOWER(?)",
+            (question.strip(),),
+        )
+        existing = cursor.fetchone()
+
+        if existing:
+            rec_id = existing["id"]
+            cursor.execute(
+                "UPDATE training_records SET answer = ?, category = ? WHERE id = ?",
+                (answer.strip(), category, rec_id),
+            )
+            # Remove from forgotten markers if user re-discussed/re-taught it
+            cursor.execute("DELETE FROM forgotten_records WHERE record_id = ?", (rec_id,))
+        else:
+            cursor.execute(
+                "INSERT INTO training_records (question, answer, category, split) "
+                "VALUES (?, ?, ?, 'train')",
+                (question.strip(), answer.strip(), category),
+            )
+            rec_id = cursor.lastrowid
+            cursor.execute("DELETE FROM forgotten_records WHERE record_id = ?", (rec_id,))
+
+        conn.commit()
+        conn.close()
+        logger.info("Saved chat interaction memory [id=%s]: '%s' → '%s'", rec_id, question[:50], answer[:50])
+        return rec_id
+    except Exception as e:
+        logger.error("Failed to save chat interaction memory: %s", e)
+        return None
+

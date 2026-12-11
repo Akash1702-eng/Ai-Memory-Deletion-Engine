@@ -17,6 +17,7 @@ import os
 import time
 import tempfile
 import shutil
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -63,11 +64,55 @@ class KaggleService:
     def __init__(self) -> None:
         self._settings = get_settings()
         self._api = None
+        self._oauth_expires_at: Optional[datetime] = None
 
-    def _get_api(self):
-        """Initialize and return Kaggle API client, validating credentials and falling back to CLI auth."""
+    def _refresh_oauth_if_needed(self, force: bool = False) -> None:
+        """
+        Proactively refresh Kaggle OAuth access token when expired or near expiry.
+
+        Works around kaggle SDK's `access_token_has_expired()` check which subtracts
+        30 minutes instead of adding a buffer, leaving a 30-minute window where an
+        expired token is still returned unless explicitly refreshed.
+        """
+        try:
+            from kaggle.api.kaggle_api_extended import KaggleApi, KaggleCredentials
+
+            helper_api = KaggleApi()
+            with helper_api.build_kaggle_client() as client:
+                creds = KaggleCredentials.load(client=client)
+                if not creds:
+                    return
+                exp = getattr(creds, "_access_token_expiration", None)
+                now_utc = datetime.now(timezone.utc)
+                if exp is not None and exp.tzinfo is None:
+                    exp = exp.replace(tzinfo=timezone.utc)
+                needs_refresh = force or (exp is None) or (exp <= now_utc + timedelta(minutes=5))
+                if needs_refresh and getattr(creds, "_refresh_token", None):
+                    creds.refresh_access_token()
+                    new_exp = getattr(creds, "_access_token_expiration", None)
+                    if new_exp is not None and new_exp.tzinfo is None:
+                        new_exp = new_exp.replace(tzinfo=timezone.utc)
+                    self._oauth_expires_at = new_exp
+                    logger.info("Refreshed Kaggle OAuth access token (new expiry: %s).", new_exp)
+                else:
+                    self._oauth_expires_at = exp
+        except Exception as refresh_err:
+            logger.debug("Kaggle OAuth pre-refresh check: %s", refresh_err)
+
+    def _get_api(self, force_refresh: bool = False):
+        """Initialize and return Kaggle API client, validating credentials and refreshing OAuth when needed."""
+        now_utc = datetime.now(timezone.utc)
         if self._api is not None:
-            return self._api
+            oauth_stale = (
+                force_refresh
+                or (
+                    self._oauth_expires_at is not None
+                    and self._oauth_expires_at <= now_utc + timedelta(minutes=5)
+                )
+            )
+            if not oauth_stale:
+                return self._api
+            self._api = None
 
         # pyrefly: ignore [missing-import]
         from kaggle.api.kaggle_api_extended import KaggleApi
@@ -82,14 +127,16 @@ class KaggleService:
                 # Validate with a lightweight API call
                 api.kernels_list(user=self._settings.kaggle_username, page_size=1)
                 self._api = api
+                self._oauth_expires_at = None
                 logger.info("Kaggle API authenticated via .env credentials as: %s", self._settings.kaggle_username)
                 return self._api
             except Exception as env_err:
                 logger.warning("Env credential auth failed (%s). Falling back to Kaggle CLI authentication...", env_err)
 
-        # 2. Fallback to Kaggle CLI / OAuth authentication
+        # 2. Fallback to Kaggle CLI / OAuth authentication (with proactive refresh)
         os.environ.pop("KAGGLE_USERNAME", None)
         os.environ.pop("KAGGLE_KEY", None)
+        self._refresh_oauth_if_needed(force=force_refresh)
 
         try:
             api = KaggleApi()
@@ -750,46 +797,47 @@ else:
     # KAGGLE API OPERATIONS
     # ═══════════════════════════════════════════════════════════════════════════
 
-    def push_finetune_notebook(self) -> dict:
-        """Generate and push fine-tuning notebook to Kaggle."""
+    def _push_kernel_job(self, job_type: str, slug: str, title: str, notebook: dict) -> dict:
+        """Push a kernel notebook to Kaggle with automatic 401/403 OAuth refresh retry."""
         api = self._get_api()
         username = api.config_values.get("username", self._settings.kaggle_username or "akashkhurd")
-        notebook = self._generate_finetune_notebook()
-        slug = "memory-engine-finetune"
         kernel_slug = f"{username}/{slug}"
 
-        self._push_notebook(api, notebook, slug, "Memory Engine Finetune")
+        try:
+            self._push_notebook(api, notebook, slug, title)
+        except Exception as push_err:
+            err_str = str(push_err).lower()
+            is_auth_error = any(p in err_str for p in ("401", "403", "unauthorized", "permission"))
+            if not is_auth_error:
+                raise
+            logger.warning("Kaggle kernel push hit auth error (%s); refreshing credentials and retrying...", push_err)
+            self._api = None
+            api = self._get_api(force_refresh=True)
+            username = api.config_values.get("username", self._settings.kaggle_username or "akashkhurd")
+            kernel_slug = f"{username}/{slug}"
+            self._push_notebook(api, notebook, slug, title)
 
         job = {
-            "job_type": "finetune",
+            "job_type": job_type,
             "kernel_slug": kernel_slug,
             "status": "queued",
             "started_at": time.time(),
         }
-        set_active_job("finetune", job)
+        set_active_job(job_type, job)
+        return job
 
-        logger.info("Fine-tune notebook pushed to Kaggle: %s", kernel_slug)
+    def push_finetune_notebook(self) -> dict:
+        """Generate and push fine-tuning notebook to Kaggle."""
+        notebook = self._generate_finetune_notebook()
+        job = self._push_kernel_job("finetune", "memory-engine-finetune", "Memory Engine Finetune", notebook)
+        logger.info("Fine-tune notebook pushed to Kaggle: %s", job["kernel_slug"])
         return job
 
     def push_unlearning_notebook(self) -> dict:
         """Generate and push unlearning notebook to Kaggle."""
-        api = self._get_api()
-        username = api.config_values.get("username", self._settings.kaggle_username or "akashkhurd")
         notebook = self._generate_unlearning_notebook()
-        slug = "memory-engine-unlearning"
-        kernel_slug = f"{username}/{slug}"
-
-        self._push_notebook(api, notebook, slug, "Memory Engine Unlearning")
-
-        job = {
-            "job_type": "unlearn",
-            "kernel_slug": kernel_slug,
-            "status": "queued",
-            "started_at": time.time(),
-        }
-        set_active_job("unlearn", job)
-
-        logger.info("Unlearning notebook pushed to Kaggle: %s", kernel_slug)
+        job = self._push_kernel_job("unlearn", "memory-engine-unlearning", "Memory Engine Unlearning", notebook)
+        logger.info("Unlearning notebook pushed to Kaggle: %s", job["kernel_slug"])
         return job
 
     def check_status(self, job_type: str) -> dict:
@@ -824,9 +872,9 @@ else:
                 logger.warning(
                     "Kaggle status check auth error, re-authenticating: %s", first_err
                 )
-                self._api = None  # Force re-auth on next _get_api() call
+                self._api = None  # Force re-auth and OAuth token refresh on next _get_api() call
                 try:
-                    api = self._get_api()
+                    api = self._get_api(force_refresh=True)
                     status_result = api.kernels_status(kernel_slug)
                 except Exception as retry_err:
                     logger.error("Kaggle status retry also failed: %s", retry_err)
@@ -885,6 +933,8 @@ else:
             except Exception as e:
                 logger.error("Results download failed: %s", e)
                 results = None
+        elif normalized in ("error", "cancelled"):
+            clear_active_job(job_type)
 
         elapsed = time.time() - job.get("started_at", time.time())
 
@@ -894,51 +944,114 @@ else:
             "status": normalized,
             "has_results": has_results,
             "results": results,
+            "elapsed_seconds": round(elapsed, 1),
             "message": f"Status: {normalized} ({elapsed:.0f}s elapsed)",
         }
 
+    def cancel_job(self, job_type: str) -> dict:
+        """Stop tracking an active/queued Kaggle job so the user isn't blocked."""
+        job = get_active_job(job_type)
+        clear_active_job(job_type)
+        slug = job.get("kernel_slug", "") if job else ""
+        logger.info("Cancelled local tracking for %s job (%s)", job_type, slug or "none")
+        return {
+            "status": "cancelled",
+            "job_type": job_type,
+            "kernel_slug": slug,
+            "message": "Stopped waiting on Kaggle job. If still queued on Kaggle, switch Compute to Local Machine or cancel the version on Kaggle.",
+        }
+
+    def restore_adapter_from_kaggle_output(self, job_type: str = "unlearn") -> Optional[dict]:
+        """
+        Download adapter files directly from the completed Kaggle kernel output when
+        Hugging Face Hub download is unavailable or missing.
+        """
+        s = self._settings
+        if job_type == "finetune":
+            slug_name = "memory-engine-finetune"
+            subdir_name = "finetuned_adapter"
+            local_path = s.finetuned_adapter_path
+            results_file = "training_results.json"
+        else:
+            slug_name = "memory-engine-unlearning"
+            subdir_name = "unlearned_adapter"
+            local_path = s.unlearned_adapter_path
+            results_file = "unlearning_results.json"
+
+        api = self._get_api()
+        username = api.config_values.get("username", s.kaggle_username or "akashkhurd")
+        kernel_slug = f"{username}/{slug_name}"
+
+        with tempfile.TemporaryDirectory(prefix="kaggle_restore_") as tmp_dir:
+            logger.info("Attempting Kaggle kernel output restore for %s...", kernel_slug)
+            api.kernels_output(kernel_slug, path=tmp_dir)
+            tmp_path = Path(tmp_dir)
+            src_dir = tmp_path / subdir_name
+            if not (src_dir / "adapter_config.json").exists():
+                for candidate in tmp_path.rglob("adapter_config.json"):
+                    src_dir = candidate.parent
+                    break
+            if not (src_dir / "adapter_config.json").exists():
+                logger.warning("No adapter_config.json found in Kaggle output for %s.", kernel_slug)
+                return None
+
+            local_path.mkdir(parents=True, exist_ok=True)
+            for item in src_dir.iterdir():
+                if item.is_file():
+                    shutil.copy2(item, local_path / item.name)
+
+            results: dict = {}
+            res_json = local_path / results_file
+            if not res_json.exists() and (tmp_path / results_file).exists():
+                shutil.copy2(tmp_path / results_file, res_json)
+            if res_json.exists():
+                with open(res_json, "r", encoding="utf-8") as f:
+                    results = json.load(f)
+
+            logger.info("Restored %s adapter from Kaggle kernel output -> %s", job_type, local_path)
+            return results
+
     def _download_results(self, job_type: str) -> dict:
-        """Download training/unlearning results from HF Hub."""
-        from huggingface_hub import hf_hub_download
+        """Download training/unlearning results from HF Hub (with Kaggle kernel output fallback)."""
+        from huggingface_hub import hf_hub_download, snapshot_download
 
         s = self._settings
 
         if job_type == "finetune":
             repo_id = f"{s.hf_username}/{s.hf_finetune_repo}"
             results_file = "training_results.json"
+            local_path = s.finetuned_adapter_path
         else:
             repo_id = f"{s.hf_username}/{s.hf_unlearn_repo}"
             results_file = "unlearning_results.json"
-
-        logger.info("Downloading results from HF: %s/%s", repo_id, results_file)
-
-        # Download results JSON
-        results_path = hf_hub_download(
-            repo_id=repo_id,
-            filename=results_file,
-            token=s.hf_token,
-            force_download=True,
-        )
-
-        with open(results_path, "r", encoding="utf-8") as f:
-            results = json.load(f)
-
-        # Also download the adapter locally for chat inference
-        from huggingface_hub import snapshot_download
-
-        if job_type == "finetune":
-            local_path = s.finetuned_adapter_path
-        else:
             local_path = s.unlearned_adapter_path
 
-        local_path.mkdir(parents=True, exist_ok=True)
-        snapshot_download(
-            repo_id=repo_id,
-            local_dir=str(local_path),
-            token=s.hf_token,
-            force_download=True,
-        )
-        logger.info("Adapter downloaded to: %s", local_path)
+        results = None
+        try:
+            logger.info("Downloading results from HF: %s/%s", repo_id, results_file)
+            results_path = hf_hub_download(
+                repo_id=repo_id,
+                filename=results_file,
+                token=s.hf_token,
+                force_download=True,
+            )
+            with open(results_path, "r", encoding="utf-8") as f:
+                results = json.load(f)
+
+            local_path.mkdir(parents=True, exist_ok=True)
+            snapshot_download(
+                repo_id=repo_id,
+                local_dir=str(local_path),
+                token=s.hf_token,
+                force_download=True,
+            )
+            logger.info("Adapter downloaded to: %s", local_path)
+        except Exception as hf_err:
+            logger.warning("HF Hub download failed (%s); falling back to Kaggle kernel output.", hf_err)
+            restored = self.restore_adapter_from_kaggle_output(job_type)
+            if restored is None:
+                raise
+            results = restored
 
         # Notify chat service to reload adapter
         try:
@@ -956,10 +1069,35 @@ else:
                     logger.warning("Failed to clear forgotten state after fine-tuning: %s", e2)
             else:
                 chat_service.reload_adapter("unlearned")
+                try:
+                    from backend.models.database import get_active_version, get_unlearning_logs, save_unlearning_log
+                    if results and results.get("loss_before") is not None and results.get("loss_after") is not None:
+                        existing_logs = get_unlearning_logs(limit=1)
+                        new_dur = float(results.get("duration_seconds") or 0)
+                        if not existing_logs or abs(float(existing_logs[0].get("duration_seconds") or 0) - new_dur) > 0.01:
+                            old_v = get_active_version()
+                            new_v = f"{old_v}-unlearned" if "-unlearned" not in old_v else old_v
+                            save_unlearning_log(
+                                category="kaggle_unlearning",
+                                num_samples=int(results.get("forget_count") or 0),
+                                version_before=old_v,
+                                version_after=new_v,
+                                loss_before=float(results["loss_before"]),
+                                loss_after=float(results["loss_after"]),
+                                epochs=int(results.get("unlearn_epochs") or s.unlearning_epochs),
+                                duration=new_dur,
+                            )
+                except Exception as e2:
+                    logger.warning("Failed to persist Kaggle unlearning audit log: %s", e2)
+                try:
+                    from backend.services.document_retrieval_service import get_document_retrieval_service
+                    get_document_retrieval_service().invalidate_cache()
+                except Exception:
+                    pass
         except Exception as e:
             logger.warning("Failed to reload chat service adapter: %s", e)
 
-        return results
+        return results or {}
 
     # ═══════════════════════════════════════════════════════════════════════════
     # INTERNAL HELPERS

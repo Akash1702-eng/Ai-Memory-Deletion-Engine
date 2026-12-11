@@ -13,6 +13,7 @@ from backend.models.schemas import (
     ForgetSetRequest, ForgetSetResponse, StatusResponse,
 )
 from backend.models.database import (
+    delete_training_records_by_ids,
     get_training_records,
     get_training_records_by_ids,
     get_training_records_excluding_ids,
@@ -102,7 +103,24 @@ async def load_builtin_data():
             r["split"] = "test"
             all_records.append(r)
 
+        # Clear stale PDF tracking and unlearning logs when replacing with built-in dataset
+        try:
+            from backend.models.database import get_db_connection, clear_unlearning_logs
+            conn = get_db_connection()
+            conn.cursor().execute("DELETE FROM pdf_documents")
+            conn.commit()
+            conn.close()
+            clear_unlearning_logs()
+        except Exception:
+            pass
+
         save_training_records(all_records)
+
+        try:
+            from backend.services.document_retrieval_service import get_document_retrieval_service
+            get_document_retrieval_service().invalidate_cache()
+        except Exception:
+            pass
 
         return StatusResponse(
             status="ok",
@@ -110,4 +128,25 @@ async def load_builtin_data():
         )
     except Exception as e:
         logger.error("Failed to load built-in data: %s", e)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.delete("/memories/{record_id}", response_model=StatusResponse)
+async def delete_memory_record(record_id: int):
+    """Delete a single Q&A memory record from training_records."""
+    try:
+        existing = get_training_records_by_ids([record_id])
+        if not existing:
+            raise HTTPException(status_code=404, detail=f"Memory record #{record_id} not found.")
+        delete_training_records_by_ids([record_id])
+        try:
+            from backend.services.document_retrieval_service import get_document_retrieval_service
+            get_document_retrieval_service().invalidate_cache()
+        except Exception:
+            pass
+        return StatusResponse(status="ok", message=f"Deleted memory record #{record_id}.")
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Failed to delete memory record %s: %s", record_id, e)
         raise HTTPException(status_code=500, detail=str(e))

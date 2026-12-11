@@ -8,7 +8,7 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
     <meta http-equiv="Pragma" content="no-cache" />
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" />
-    <link rel="stylesheet" href="/css/style.css?v=24.0" />
+    <link rel="stylesheet" href="/css/style.css?v=39.0" />
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
 </head>
 
@@ -52,6 +52,10 @@
                 <span class="nav-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg></span>
                 <span>Upload CSV</span>
             </div>
+            <div class="nav-item" data-action="pdf">
+                <span class="nav-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg></span>
+                <span>PDF Analysis</span>
+            </div>
             <div class="nav-item" data-action="finetune">
                 <span class="nav-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg></span>
                 <span>Fine-Tune</span>
@@ -64,23 +68,17 @@
                 <span class="nav-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg></span>
                 <span>Evaluate</span>
             </div>
+            <div class="nav-item" data-action="memories">
+                <span class="nav-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg></span>
+                <span>Memory Manager</span>
+            </div>
 
-            <div class="nav-section-title">Quick Prompts</div>
-            <div class="nav-item quick-prompt" data-prompt="What is my name?">
-                <span class="nav-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>
-                <span>"What is my name?"</span>
+            <div class="chat-sessions-header">
+                <div class="nav-section-title" style="padding:0;">Previous Chats</div>
+                <span class="chat-history-count" id="chat-history-count"></span>
             </div>
-            <div class="nav-item quick-prompt" data-prompt="When is my birthday?">
-                <span class="nav-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>
-                <span>"When is my birthday?"</span>
-            </div>
-            <div class="nav-item quick-prompt" data-prompt="Where do I live?">
-                <span class="nav-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>
-                <span>"Where do I live?"</span>
-            </div>
-            <div class="nav-item quick-prompt" data-prompt="What is my blood group?">
-                <span class="nav-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>
-                <span>"What is my blood group?"</span>
+            <div class="chat-sessions-list" id="chat-sessions-list">
+                <div class="chat-session-empty">Loading chats...</div>
             </div>
         </nav>
 
@@ -88,6 +86,16 @@
             <div class="sidebar-status">
                 <span class="status-dot" id="status-dot"></span>
                 <span id="status-text">Connecting...</span>
+            </div>
+            <div class="compute-toggle-row" style="display:flex;align-items:center;gap:8px;padding:8px 16px 4px;border-top:1px solid var(--border);margin-top:8px;">
+                <span style="font-size:11px;color:var(--text-dim);flex:1;">Compute:</span>
+                <label class="toggle-switch" title="Toggle Kaggle GPU / Local Machine" style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+                    <input type="checkbox" id="compute-toggle" checked style="display:none;" />
+                    <div class="toggle-track" id="compute-toggle-track" style="width:32px;height:16px;background:var(--accent-primary);border-radius:8px;position:relative;transition:background 0.2s;">
+                        <div class="toggle-thumb" style="width:12px;height:12px;background:#fff;border-radius:50%;position:absolute;top:2px;left:2px;transition:transform 0.2s;"></div>
+                    </div>
+                    <span id="compute-toggle-label" style="font-size:11px;color:var(--text-secondary);white-space:nowrap;">Kaggle GPU</span>
+                </label>
             </div>
         </div>
     </aside>
@@ -128,6 +136,7 @@
                         it combines model knowledge with stored memories for the best answer.
                     </p>
                     <div class="welcome-actions">
+                        <button class="welcome-action-btn" onclick="App.openPanel('pdf')"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:4px;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>Analyze PDF</button>
                         <button class="welcome-action-btn" onclick="App.openPanel('upload')">Upload CSV</button>
                         <button class="welcome-action-btn" onclick="App.openPanel('finetune')">Fine-Tune</button>
                         <button class="welcome-action-btn" onclick="App.openPanel('unlearn')">Unlearn</button>
@@ -141,12 +150,20 @@
 
             <!-- Chat Input Area -->
             <div class="chat-input-area">
-                <div class="chat-input-wrapper">
-                    <!-- Hidden File Input for CSV upload -->
-                    <input type="file" id="chat-file-input" accept=".csv" style="display:none" onchange="App.handleChatFileUpload(event)" />
+                <!-- Floating Stop Generating Pill (Centered above input, appears during execution) -->
+                <div class="chat-stop-container" id="chat-stop-container" style="display: none;">
+                    <button class="btn-chat-stop-pill" id="btn-chat-stop-pill" onclick="App.stopPromptExecution()" title="Stop generating (Esc)">
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
+                        <span>Stop generating</span>
+                    </button>
+                </div>
 
-                    <!-- Upload CSV Button -->
-                    <button class="btn-chat-tool btn-chat-upload" id="btn-chat-upload" title="Upload CSV / Dataset" onclick="App.triggerChatUpload()">
+                <div class="chat-input-wrapper">
+                    <!-- Hidden File Input for CSV / PDF upload -->
+                    <input type="file" id="chat-file-input" accept=".csv,.pdf,.txt,.md" style="display:none" onchange="App.handleChatFileUpload(event)" />
+
+                    <!-- Upload Button -->
+                    <button class="btn-chat-tool btn-chat-upload" id="btn-chat-upload" title="Upload PDF, CSV, TXT, or Markdown Document" onclick="App.triggerChatUpload()">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
                     </button>
 
@@ -156,6 +173,11 @@
                     <!-- Voice Microphone Button -->
                     <button class="btn-chat-tool btn-chat-mic" id="btn-chat-mic" title="Voice Input (Click to speak)" onclick="App.toggleVoiceInput()">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+                    </button>
+
+                    <!-- Stop Button (Visible during prompt execution) -->
+                    <button class="btn-stop" id="btn-stop" title="Stop generating (Esc)" style="display:none;" onclick="App.stopPromptExecution()">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="3"/></svg>
                     </button>
 
                     <!-- Send Button -->
@@ -198,28 +220,117 @@
         </div>
     </div>
 
-    <!-- ═══════ PANEL: FINE-TUNE ═══════ -->
-    <div class="action-panel" id="panel-finetune">
+    <!-- ═══════ PANEL: PDF ANALYSIS & UNLEARNING ═══════ -->
+    <div class="action-panel" id="panel-pdf">
         <div class="panel-header">
-            <span class="panel-title">Fine-Tune Model</span>
+            <span class="panel-title">PDF Document Analysis & Extraction</span>
             <button class="panel-close" onclick="App.closePanel()">&times;</button>
         </div>
         <div class="panel-body">
+            <!-- Tabs -->
+            <div class="pdf-tabs" style="display:flex;gap:6px;margin-bottom:16px;border-bottom:1px solid var(--border);padding-bottom:10px;">
+                <button class="btn btn-secondary pdf-tab-btn active" id="tab-btn-pdf-ingest" onclick="App.switchPdfTab('ingest')" style="padding:6px 14px;font-size:12px;">
+                    Upload & Ingest
+                </button>
+                <button class="btn btn-secondary pdf-tab-btn" id="tab-btn-pdf-scanner" onclick="App.switchPdfTab('scanner')" style="padding:6px 14px;font-size:12px;">
+                    PII Scanner
+                </button>
+                <button class="btn btn-secondary pdf-tab-btn" id="tab-btn-pdf-library" onclick="App.switchPdfTab('library')" style="padding:6px 14px;font-size:12px;">
+                    Document Library
+                </button>
+            </div>
+
+            <!-- Tab 1: Upload & Ingest -->
+            <div id="pdf-tab-content-ingest">
+                <div class="form-group">
+                    <label class="form-label">Upload PDF Document</label>
+                    <div class="dropzone" id="pdf-dropzone">
+                        <div class="dropzone-text">
+                            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="var(--accent-primary)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="margin-bottom:8px;"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
+                            <p>Drag & drop PDF here or click to select</p>
+                            <p class="form-hint">Extracts full text, identifies sensitive PII, & builds Q&A memory pairs</p>
+                        </div>
+                        <input type="file" id="pdf-file-input" accept=".pdf,.txt,.md" style="display:none" />
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label class="form-label">Dataset Ingestion Mode</label>
+                    <div style="display:flex;gap:14px;margin-top:4px;">
+                        <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary);cursor:pointer;">
+                            <input type="radio" name="pdf-ingest-mode" value="replace" checked /> Replace current dataset
+                        </label>
+                        <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary);cursor:pointer;">
+                            <input type="radio" name="pdf-ingest-mode" value="append" /> Append to existing memories
+                        </label>
+                    </div>
+                </div>
+
+                <div id="pdf-ingest-result" style="margin-top:14px;"></div>
+                <div id="pdf-ingest-preview" style="margin-top:14px;"></div>
+            </div>
+
+            <!-- Tab 2: PII Scanner Preview -->
+            <div id="pdf-tab-content-scanner" style="display:none;">
+                <div class="form-group">
+                    <label class="form-label">Inspect PDF for Sensitive Facts (No database changes)</label>
+                    <div class="dropzone" id="pdf-scan-dropzone">
+                        <div class="dropzone-text">
+                            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="var(--accent-secondary)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="margin-bottom:8px;"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><path d="M11 8v6"/><path d="M8 11h6"/></svg>
+                            <p>Click or drop PDF to scan for PII & sensitive facts</p>
+                            <p class="form-hint">Detects emails, phone numbers, addresses, medical & financial records</p>
+                        </div>
+                        <input type="file" id="pdf-scan-file-input" accept=".pdf,.txt,.md" style="display:none" />
+                    </div>
+                </div>
+                <div id="pdf-scanner-result" style="margin-top:14px;"></div>
+            </div>
+
+            <!-- Tab 3: Document Library -->
+            <div id="pdf-tab-content-library" style="display:none;">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+                    <span style="font-size:13px;font-weight:600;color:var(--text-primary);">Tracked PDF Documents</span>
+                    <button class="btn btn-secondary" style="padding:4px 10px;font-size:11px;" onclick="App.loadPdfLibrary()">
+                        Refresh Library
+                    </button>
+                </div>
+                <div id="pdf-library-container">
+                    <div style="font-size:12px;color:var(--text-muted);text-align:center;padding:20px;">
+                        Loading document library...
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ═══════ PANEL: FINE-TUNE ═══════ -->
+    <div class="action-panel" id="panel-finetune">
+        <div class="panel-header">
+            <span class="panel-title">Fine-Tune Model (Teach New Knowledge)</span>
+            <button class="panel-close" onclick="App.closePanel()">&times;</button>
+        </div>
+        <div class="panel-body">
+            <div class="form-hint" style="margin-bottom:12px;padding:8px 10px;background:var(--bg-secondary);border-radius:6px;border:1px solid var(--border);">
+                💡 <strong>Tip:</strong> Fine-tuning trains the AI on all imported documents and memories so it can answer your questions with personalized knowledge.
+            </div>
             <div class="form-group">
-                <label class="form-label">Epochs</label>
+                <label class="form-label">Epochs (Learning Passes)</label>
                 <input type="number" class="form-input" id="train-epochs" value="3" min="1" max="50" />
+                <div class="form-hint">Number of times the AI reviews your data. 3 passes is recommended for most files.</div>
             </div>
             <div class="form-group">
                 <label class="form-label">Batch Size</label>
                 <input type="number" class="form-input" id="train-batch" value="4" min="1" max="32" />
+                <div class="form-hint">How many memories to process at once. Default (4) is optimal for stability.</div>
             </div>
             <div class="form-group">
                 <label class="form-label">Learning Rate</label>
                 <input type="text" class="form-input" id="train-lr" value="2e-4" />
+                <div class="form-hint">Speed of adaptation. Leave at default (2e-4) unless advised.</div>
             </div>
             <div class="form-group">
                 <label class="form-label">LoRA Configuration</label>
-                <div class="form-hint">r=16, alpha=32, target: q_proj, k_proj, v_proj, o_proj</div>
+                <div class="form-hint">Low-Rank Adapters (r=16, alpha=32). Configured automatically for fast training.</div>
             </div>
             <button class="btn btn-primary btn-full" id="btn-train" onclick="App.startTraining()">
                 Start Fine-Tuning
@@ -231,37 +342,100 @@
     <!-- ═══════ PANEL: UNLEARN ═══════ -->
     <div class="action-panel" id="panel-unlearn">
         <div class="panel-header">
-            <span class="panel-title">Gradient Ascent Unlearning</span>
+            <span class="panel-title">Unlearn &amp; Erase Memories</span>
             <button class="panel-close" onclick="App.closePanel()">&times;</button>
         </div>
         <div class="panel-body">
+            <div class="form-hint" style="margin-bottom:12px;padding:8px 10px;background:var(--bg-secondary);border-radius:6px;border:1px solid var(--border);">
+                🛡️ <strong>Selective Amnesia:</strong> Permanently removes specific facts or private information from the AI using mathematical gradient ascent.
+            </div>
             <div class="form-group">
                 <label class="form-label">Texts to Forget</label>
                 <textarea class="form-textarea" id="unlearn-texts" rows="6"
-                    placeholder="One text or question per line. These will be forgotten via gradient ascent."></textarea>
+                    placeholder="Enter facts, questions, or private data to delete (one per line). Example:&#10;What is John's secret phone number?&#10;The company internal password is XYZ"></textarea>
+                <div class="form-hint">The model will be trained to unlearn and forget these specific statements.</div>
             </div>
             <div class="form-group">
-                <label class="form-label">Retain Texts (optional)</label>
+                <label class="form-label">Retain Texts (Optional)</label>
                 <textarea class="form-textarea" id="unlearn-retain-texts" rows="3"
-                    placeholder="Texts to maintain performance on during unlearning."></textarea>
+                    placeholder="General knowledge or facts you want to safely preserve during forgetting."></textarea>
+                <div class="form-hint">Protects non-sensitive general facts from being degraded.</div>
             </div>
             <div class="form-group">
-                <label class="form-label">Test Queries (optional)</label>
+                <label class="form-label">Test Queries (Optional)</label>
                 <textarea class="form-textarea" id="unlearn-test-queries" rows="3"
-                    placeholder="Queries to test before/after unlearning (one per line)"></textarea>
+                    placeholder="Questions to test before and after unlearning to verify verified forgetting."></textarea>
+                <div class="form-hint">Allows visual verification that the sensitive answers are no longer remembered.</div>
             </div>
             <div class="form-group">
-                <label class="form-label">Epochs: <span id="unlearn-epoch-val">5</span></label>
+                <label class="form-label">Unlearn Epochs: <span id="unlearn-epoch-val">5</span></label>
                 <input type="range" class="form-range" id="unlearn-epochs" min="1" max="20" value="5" />
+                <div class="form-hint">5 rounds is calibrated for thorough memory erasure.</div>
             </div>
             <div class="form-group">
                 <label class="form-label">Learning Rate</label>
                 <input type="text" class="form-input" id="unlearn-lr" value="1e-4" />
+                <div class="form-hint">Ascent speed. Keep at default (1e-4) for clean deletion.</div>
             </div>
             <button class="btn btn-primary btn-full" id="btn-unlearn" onclick="App.startUnlearning()">
-                Run Gradient Ascent
+                Erase Selected Memories
             </button>
             <div id="unlearn-result" style="margin-top:16px;"></div>
+        </div>
+    </div>
+
+    <!-- ═══════ PANEL: MEMORY MANAGER ═══════ -->
+    <div class="action-panel" id="panel-memories">
+        <div class="panel-header">
+            <span class="panel-title">Memory Manager</span>
+            <button class="panel-close" onclick="App.closePanel()">&times;</button>
+        </div>
+        <div class="panel-body">
+            <div class="form-group">
+                <label class="form-label">How It Works</label>
+                <div class="form-hint">
+                    Browse all <strong>Q&amp;A memories</strong> stored in the training dataset.
+                    Select memories to forget, then click <strong>"Create Forget Set"</strong>
+                    to open the Unlearn panel pre-filled with those memories for gradient ascent unlearning.
+                </div>
+            </div>
+
+            <!-- Category filter + search -->
+            <div style="display:flex;gap:8px;margin-bottom:12px;align-items:center;">
+                <input type="text" class="form-input" id="memory-search" placeholder="Search questions..." style="flex:1;padding:6px 10px;font-size:12px;" oninput="App.filterMemories()" />
+                <select class="form-input" id="memory-category-filter" style="width:130px;padding:6px;font-size:12px;" onchange="App.filterMemories()">
+                    <option value="">All Categories</option>
+                </select>
+                <button class="btn btn-secondary" style="padding:6px 10px;font-size:11px;" onclick="App.loadMemories()">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-.18-2"/></svg>
+                </button>
+            </div>
+
+            <!-- Select all / deselect -->
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary);cursor:pointer;">
+                    <input type="checkbox" id="memory-select-all" onchange="App.toggleSelectAllMemories(this.checked)" />
+                    <span>Select All</span>
+                </label>
+                <span id="memory-selected-count" style="font-size:11px;color:var(--accent-primary);font-weight:600;"></span>
+            </div>
+
+            <!-- Memory list -->
+            <div id="memory-list-container" style="max-height:340px;overflow-y:auto;border:1px solid var(--border);border-radius:var(--radius-sm);padding:4px;">
+                <div style="text-align:center;padding:32px;font-size:13px;color:var(--text-muted);">Loading memories...</div>
+            </div>
+
+            <!-- Action buttons -->
+            <div style="display:flex;gap:8px;margin-top:14px;">
+                <button class="btn btn-primary" style="flex:1;" id="btn-create-forget-set" onclick="App.createForgetSet()">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="margin-right:4px;"><path d="M20 20H7L3 16C2 15 2 13 3 12L13 2L22 11L20 20Z"/><path d="M18 13L11 6"/></svg>
+                    Create Forget Set &amp; Unlearn
+                </button>
+                <button class="btn btn-secondary" style="padding:8px 12px;" onclick="App.loadMemories()" title="Refresh">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-.18-2"/></svg>
+                </button>
+            </div>
+            <div id="memory-action-result" style="margin-top:12px;"></div>
         </div>
     </div>
 
@@ -514,6 +688,6 @@ What is my blood group?</textarea>
 <!-- Toast container -->
 <div id="toast-container"></div>
 
-<script src="/js/app.js?v=28.0"></script>
+<script src="/js/app.js?v=39.0"></script>
 </body>
 </html>

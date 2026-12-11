@@ -48,3 +48,20 @@ async def unlearning_status():
     except Exception as e:
         logger.error("Status check failed: %s", e)
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/run-unlearning/cancel")
+async def cancel_unlearning():
+    """Clear/cancel an active local or Kaggle unlearning job."""
+    try:
+        from backend.services.kaggle_service import get_kaggle_service
+        from backend.services.local_job_manager import cancel_local_job
+
+        local_res = cancel_local_job("unlearn")
+        kaggle_res = get_kaggle_service().cancel_job("unlearn")
+        if local_res.get("was_running"):
+            return JSONResponse(content=local_res)
+        return JSONResponse(content=kaggle_res)
+    except Exception as e:
+        logger.error("Cancel unlearning failed: %s", e)
+        raise HTTPException(status_code=500, detail=str(e))

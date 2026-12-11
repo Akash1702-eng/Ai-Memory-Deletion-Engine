@@ -27,6 +27,9 @@ models/checkpoints/
 
 # Data
 data/uploads/*.csv
+data/uploads/*.pdf
+data/uploads/*.txt
+data/uploads/*.md
 data/dataset/*.json
 data/local_app.db
 

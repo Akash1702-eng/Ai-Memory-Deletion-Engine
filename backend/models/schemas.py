@@ -26,6 +26,10 @@ class ChatRequest(BaseModel):
     history: Optional[list[dict[str, Any]]] = Field(
         default=None, description="Optional conversation history.",
     )
+    session_id: str = Field(
+        default="default",
+        description="Conversation session identifier.",
+    )
 
 
 class ChatResponse(BaseModel):
@@ -33,9 +37,26 @@ class ChatResponse(BaseModel):
     answer: str
     model_type: str = "auto"
     model_version: str = "v1.0"
+    session_id: Optional[str] = None
+    user_message_id: Optional[int] = None
+    assistant_message_id: Optional[int] = None
     status_note: Optional[str] = None
     action: Optional[str] = None
     job_type: Optional[str] = None
+    kernel_slug: Optional[str] = None
+    job_status: Optional[str] = None
+    compute_target: Optional[str] = None
+    memory_saved: Optional[bool] = None
+    test_queries: Optional[list[str]] = None
+    eval_result: Optional[dict[str, Any]] = None
+
+
+class ChatMessageCreateRequest(BaseModel):
+    """Persist a UI-generated chat message into a session."""
+    role: str = Field(..., description="'user' or 'assistant'")
+    content: str = Field(..., min_length=1, description="Message text.")
+    session_id: str = Field(default="default", description="Session identifier.")
+    extra_data: Optional[dict[str, Any]] = Field(default=None, description="Optional structured metadata.")
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -50,6 +71,75 @@ class UploadResponse(BaseModel):
     preview: list[dict[str, str]]
     categories: list[str]
     split_sizes: dict[str, int]
+    message: str
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# PDF ANALYSIS & UPLOAD
+# ═══════════════════════════════════════════════════════════════════════════════
+
+class SensitiveEntity(BaseModel):
+    """Detected sensitive entity/PII in document."""
+    type: str  # "email", "phone", "name", "financial", "id_number", "date", "medical"
+    value: str
+    context: Optional[str] = None
+
+
+class PDFDocumentItem(BaseModel):
+    """Document record in library."""
+    id: str
+    filename: str
+    page_count: int
+    total_records: int
+    record_ids: list[int] = []
+    created_at: Optional[str] = None
+    summary: Optional[str] = ""
+    metadata: Optional[dict[str, Any]] = None
+
+
+class PDFAnalysisResponse(BaseModel):
+    """Comprehensive PDF analysis result without modifying dataset."""
+    filename: str
+    file_type: str = "pdf"
+    page_count: int
+    word_count: int
+    char_count: int
+    reading_time_mins: float
+    summary: str
+    categories: list[str]
+    sections: list[str]
+    sensitive_entities: list[SensitiveEntity]
+    qa_sample: list[dict[str, str]]
+    total_qa_generated: int
+    message: str
+
+
+class PDFUploadResponse(BaseModel):
+    """Full PDF upload and dataset extraction response."""
+    filename: str
+    file_type: str = "pdf"
+    pdf_doc_id: str
+    page_count: int
+    text_length: int
+    word_count: int
+    total_records: int
+    columns: list[str] = ["question", "answer", "category"]
+    preview: list[dict[str, str]]
+    categories: list[str]
+    split_sizes: dict[str, int]
+    summary: Optional[str] = None
+    sensitive_entities: Optional[list[SensitiveEntity]] = None
+    message: str
+
+
+class PDFUnlearnSetResponse(BaseModel):
+    """Response when creating an unlearning forget set from a PDF document."""
+    pdf_doc_id: str
+    filename: str
+    forget_count: int
+    retain_count: int
+    forget_texts: list[str]
+    retain_texts: list[str]
     message: str
 
 

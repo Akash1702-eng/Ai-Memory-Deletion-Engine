@@ -73,10 +73,11 @@ app.add_middleware(
 
 # ── Register Routers ─────────────────────────────────────────────────────────
 
-from backend.routes import chat, upload, training, unlearning, evaluation, huggingface, memories, auth, payment
+from backend.routes import chat, upload, training, unlearning, evaluation, huggingface, memories, auth, payment, pdf, settings_route
 
 app.include_router(chat.router)
 app.include_router(upload.router)
+app.include_router(pdf.router)
 app.include_router(training.router)
 app.include_router(unlearning.router)
 app.include_router(evaluation.router)
@@ -84,6 +85,7 @@ app.include_router(huggingface.router)
 app.include_router(memories.router)
 app.include_router(auth.router)
 app.include_router(payment.router)
+app.include_router(settings_route.router)
 
 # ── Health Check ──────────────────────────────────────────────────────────────
 
@@ -102,6 +104,18 @@ async def health_check():
 
 # ── Static Files + SPA ───────────────────────────────────────────────────────
 
+@app.middleware("http")
+async def disable_frontend_cache(request: Request, call_next):
+    """Ensure browser clients always receive fresh HTML, JS, and CSS assets."""
+    response = await call_next(request)
+    path = request.url.path
+    if path == "/" or path.startswith("/js/") or path.startswith("/css/"):
+        response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+    return response
+
+
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 
 if FRONTEND_DIR.exists():
@@ -111,7 +125,14 @@ if FRONTEND_DIR.exists():
     @app.get("/")
     async def serve_spa():
         """Serve the frontend SPA."""
-        return FileResponse(str(FRONTEND_DIR / "index.html"))
+        return FileResponse(
+            str(FRONTEND_DIR / "index.html"),
+            headers={
+                "Cache-Control": "no-cache, no-store, must-revalidate",
+                "Pragma": "no-cache",
+                "Expires": "0",
+            },
+        )
 else:
     @app.get("/")
     async def no_frontend():

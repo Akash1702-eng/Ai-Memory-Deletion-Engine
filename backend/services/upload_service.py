@@ -20,9 +20,17 @@ logger = get_logger(__name__)
 class UploadService:
     """Handles CSV file upload, validation, parsing, and storage."""
 
-    VALID_Q_COLUMNS = {"question", "instruction", "input_text", "prompt"}
-    VALID_A_COLUMNS = {"answer", "output", "response", "completion"}
-    VALID_CAT_COLUMNS = {"category", "type", "label", "topic"}
+    VALID_Q_COLUMNS = {
+        "question", "instruction", "input_text", "prompt", "query", "ask", "q",
+        "user", "input", "problem", "heading", "faq", "title", "text", "source", "message",
+    }
+    VALID_A_COLUMNS = {
+        "answer", "output", "response", "completion", "reply", "a",
+        "bot", "solution", "result", "target", "content", "summary", "body", "details",
+    }
+    VALID_CAT_COLUMNS = {
+        "category", "type", "label", "topic", "tag", "tags", "domain", "class", "section",
+    }
 
     def __init__(self) -> None:
         settings = get_settings()
@@ -31,9 +39,8 @@ class UploadService:
 
     async def process_csv(self, filename: str, content: bytes) -> dict:
         """
-        Parse, validate, and store a CSV upload.
-
-        Returns dict with preview, stats, and categories.
+        Parse, validate, and store a CSV upload with resilient encoding,
+        delimiter sniffing, and flexible column detection.
         """
         # Save raw file
         save_path = self.upload_dir / filename
@@ -41,36 +48,69 @@ class UploadService:
             f.write(content)
         logger.info("CSV saved to %s (%d bytes)", save_path, len(content))
 
-        # Parse CSV
-        text = content.decode("utf-8")
-        reader = csv.DictReader(io.StringIO(text))
-        headers = [h.strip().lower() for h in (reader.fieldnames or [])]
+        # 1. Multi-encoding resilient decode (supports Excel, Windows, UTF-8 BOM)
+        text = None
+        for enc in ("utf-8-sig", "utf-8", "cp1252", "latin-1", "iso-8859-1"):
+            try:
+                text = content.decode(enc)
+                break
+            except UnicodeDecodeError:
+                continue
+        if text is None:
+            text = content.decode("utf-8", errors="replace")
 
-        # Auto-detect columns
+        # Strip any leading BOM characters
+        text = text.lstrip("\ufeff")
+
+        # 2. Delimiter sniffer (comma, semicolon, tab, pipe)
+        delimiter = ","
+        try:
+            sample = text[:4096]
+            sniffer = csv.Sniffer()
+            dialect = sniffer.sniff(sample, delimiters=[",", ";", "\t", "|"])
+            delimiter = dialect.delimiter
+        except Exception:
+            delimiter = ","
+
+        reader = csv.DictReader(io.StringIO(text), delimiter=delimiter)
+        raw_fieldnames = reader.fieldnames or []
+        headers = [h.strip().lstrip("\ufeff").lower() for h in raw_fieldnames]
+        original_keys = {h.strip().lstrip("\ufeff").lower(): h for h in raw_fieldnames}
+
+        # 3. Flexible column detection
         q_col = next((h for h in headers if h in self.VALID_Q_COLUMNS), None)
         a_col = next((h for h in headers if h in self.VALID_A_COLUMNS), None)
         cat_col = next((h for h in headers if h in self.VALID_CAT_COLUMNS), None)
 
-        if not q_col or not a_col:
+        # Fallback: if headers not recognized but 2+ columns exist, use col 0 and 1
+        if (not q_col or not a_col) and len(raw_fieldnames) >= 2:
+            q_col = headers[0]
+            a_col = headers[1]
+            if len(headers) >= 3:
+                cat_col = headers[2]
+
+        if not q_col or not a_col or not original_keys.get(q_col) or not original_keys.get(a_col):
             raise ValueError(
-                f"CSV must have columns like question/instruction and answer/output. "
-                f"Found: {headers}"
+                f"We couldn't detect Question and Answer columns in '{filename}'. "
+                f"Please ensure your CSV has at least two columns with text (e.g., Question and Answer). Found headers: {raw_fieldnames}"
             )
 
-        # Parse records
+        # Parse records using the sniffed delimiter
         records = []
-        original_keys = {k.strip().lower(): k for k in (reader.fieldnames or [])}
+        q_orig = original_keys[q_col]
+        a_orig = original_keys[a_col]
+        cat_orig = original_keys.get(cat_col) if cat_col else None
 
-        for row in csv.DictReader(io.StringIO(text)):
-            q = row[original_keys[q_col]].strip()
-            a = row[original_keys[a_col]].strip()
-            cat = row[original_keys[cat_col]].strip() if cat_col and original_keys.get(cat_col) else "general"
+        for row in csv.DictReader(io.StringIO(text), delimiter=delimiter):
+            q = (row.get(q_orig) or "").strip()
+            a = (row.get(a_orig) or "").strip()
+            cat = (row.get(cat_orig) or "").strip() if cat_orig else "general"
 
             if q and a:
                 records.append({
                     "question": q,
                     "answer": a,
-                    "category": cat,
+                    "category": cat or "general",
                 })
 
         if not records:
@@ -92,8 +132,24 @@ class UploadService:
             r["split"] = "test"
             all_records.append(r)
 
-        # Save to SQLite for memory selection UI
+        # Save to SQLite for memory selection UI and clear stale PDF tracking/logs
+        try:
+            from backend.models.database import get_db_connection, clear_unlearning_logs
+            conn = get_db_connection()
+            conn.cursor().execute("DELETE FROM pdf_documents")
+            conn.commit()
+            conn.close()
+            clear_unlearning_logs()
+        except Exception as e:
+            logger.debug("Could not clear stale PDF metadata during CSV upload: %s", e)
+
         save_training_records(all_records)
+
+        try:
+            from backend.services.document_retrieval_service import get_document_retrieval_service
+            get_document_retrieval_service().invalidate_cache()
+        except Exception:
+            pass
 
         categories = sorted(set(r["category"] for r in records))
         preview = records[:10]

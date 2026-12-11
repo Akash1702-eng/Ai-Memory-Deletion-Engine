@@ -9,7 +9,7 @@ from backend.models.schemas import (
     BeforeAfterEvaluationRequest, BeforeAfterEvaluationResponse,
 )
 from backend.models.database import get_latest_active_user
-from backend.services.email_service import send_evaluation_report_email
+from backend.services.email_service import send_evaluation_report_email_async
 from backend.services.evaluation_service import get_evaluation_service
 from utils.logger import get_logger
 
@@ -60,11 +60,11 @@ async def run_before_after_evaluation(request: BeforeAfterEvaluationRequest):
         email_sent = False
         if target_email and "@" in target_email:
             try:
-                email_sent = send_evaluation_report_email(target_email, result)
+                email_sent = await send_evaluation_report_email_async(target_email, result)
                 if email_sent:
                     logger.info("Evaluation audit report successfully emailed to %s", target_email)
                 else:
-                    logger.warning("Evaluation report email sending returned false for %s", target_email)
+                    logger.info("Evaluation email not confirmed within wait window for %s (check background logs).", target_email)
             except Exception as mail_err:
                 logger.error("Failed to email evaluation report to %s: %s", target_email, mail_err)
 

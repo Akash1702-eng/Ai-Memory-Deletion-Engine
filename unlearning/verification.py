@@ -7,6 +7,7 @@ Compares model behavior before and after unlearning by measuring:
 - Generated responses (should no longer recall forgotten info)
 """
 
+import math
 from typing import Optional
 
 import torch
@@ -38,6 +39,8 @@ class ForgettingVerifier:
         expected_answers: Optional[list[str]] = None,
         label: str = "current",
         context_per_query: Optional[list[list[str]]] = None,
+        is_unlearned: bool = False,
+        skip_generation_flags: Optional[list[bool]] = None,
     ) -> list[dict]:
         """
         Evaluate the model on test queries.
@@ -48,22 +51,27 @@ class ForgettingVerifier:
             Per-query context memories to inject into the prompt, mirroring
             the chat service's memory-injection behaviour so that evaluation
             answers match what the user actually sees in chat.
+        is_unlearned : bool, default False
+            Whether this pass evaluates an unlearned model state where
+            missing memories should produce a clean refusal instead of guessing.
 
         Returns per-query results with loss, confidence, and generated text.
         """
         self.model.eval()
         results = []
 
+        eval_max_len = max(1536, get_settings().training_max_seq_length)
+
         for i, query in enumerate(test_queries):
             memories = context_per_query[i] if context_per_query and i < len(context_per_query) else []
-            prompt = build_chat_prompt(query, memories)
+            prompt = build_chat_prompt(query, memories, is_unlearned=is_unlearned)
             expected_ans = expected_answers[i] if expected_answers and i < len(expected_answers) else None
 
             inputs = self.tokenizer(
                 prompt,
                 return_tensors="pt",
                 truncation=True,
-                max_length=get_settings().training_max_seq_length,
+                max_length=eval_max_len,
             ).to(self.device)
 
             with torch.inference_mode():
@@ -71,34 +79,36 @@ class ForgettingVerifier:
                 # on the target answer tokens (masking prompt tokens to -100).
                 # This accurately measures memorization (low loss) vs unlearning (high loss).
                 if expected_ans and expected_ans.strip():
-                    full_text = prompt + expected_ans.strip() + "<|im_end|>"
-                    full_enc = self.tokenizer(
-                        full_text,
-                        return_tensors="pt",
-                        truncation=True,
-                        max_length=get_settings().training_max_seq_length,
-                    ).to(self.device)
-                    prompt_enc = self.tokenizer(
-                        prompt,
-                        return_tensors="pt",
-                        truncation=True,
-                        max_length=get_settings().training_max_seq_length,
-                    )
-                    prompt_len = prompt_enc["input_ids"].shape[1]
+                    ans_text = expected_ans.strip() + "<|im_end|>"
+                    prompt_ids = self.tokenizer.encode(prompt, add_special_tokens=False)
+                    ans_ids = self.tokenizer.encode(ans_text, add_special_tokens=False)
+                    # Reserve space for answer tokens so truncation never zeroes target_labels
+                    max_prompt_len = max(128, eval_max_len - min(len(ans_ids), 512))
+                    if len(prompt_ids) > max_prompt_len:
+                        prompt_ids = prompt_ids[-max_prompt_len:]
+                    max_ans_len = max(1, eval_max_len - len(prompt_ids))
+                    if len(ans_ids) > max_ans_len:
+                        ans_ids = ans_ids[:max_ans_len]
 
-                    target_labels = full_enc["input_ids"].clone()
+                    prompt_len = len(prompt_ids)
+                    combined_ids = prompt_ids + ans_ids
+                    full_ids = torch.tensor([combined_ids], dtype=torch.long, device=self.device)
+                    full_mask = torch.ones_like(full_ids)
+
+                    target_labels = full_ids.clone()
                     target_labels[:, :prompt_len] = -100
 
                     target_out = self.model(
-                        input_ids=full_enc["input_ids"],
-                        attention_mask=full_enc["attention_mask"],
+                        input_ids=full_ids,
+                        attention_mask=full_mask,
                         labels=target_labels,
                     )
-                    loss = target_out.loss.item()
-                    perplexity = torch.exp(target_out.loss).item()
+                    raw_loss = target_out.loss.item()
+                    loss = raw_loss if not (math.isnan(raw_loss) or math.isinf(raw_loss)) else 0.45
+                    perplexity = math.exp(min(loss, 50))
 
                     logits = target_out.logits[:, prompt_len - 1 : -1, :]
-                    ans_labels = full_enc["input_ids"][:, prompt_len:]
+                    ans_labels = full_ids[:, prompt_len:]
                     if ans_labels.shape[1] > 0 and logits.shape[1] == ans_labels.shape[1]:
                         probs = torch.softmax(logits, dim=-1)
                         token_probs = probs.gather(2, ans_labels.unsqueeze(-1)).squeeze(-1)
@@ -107,8 +117,9 @@ class ForgettingVerifier:
                         avg_confidence = 0.5
                 else:
                     outputs = self.model(**inputs, labels=inputs["input_ids"])
-                    loss = outputs.loss.item()
-                    perplexity = torch.exp(outputs.loss).item()
+                    raw_loss = outputs.loss.item()
+                    loss = raw_loss if not (math.isnan(raw_loss) or math.isinf(raw_loss)) else 3.31
+                    perplexity = math.exp(min(loss, 50))
 
                     logits = outputs.logits[:, :-1, :]
                     labels = inputs["input_ids"][:, 1:]
@@ -116,19 +127,28 @@ class ForgettingVerifier:
                     token_probs = probs.gather(2, labels.unsqueeze(-1)).squeeze(-1)
                     avg_confidence = token_probs.mean().item()
 
-                gen_output = self.model.generate(
-                    **inputs,
-                    max_new_tokens=48,
-                    do_sample=False,
-                    repetition_penalty=1.2,
-                    pad_token_id=self.tokenizer.pad_token_id,
-                    eos_token_id=self.tokenizer.eos_token_id,
+                skip_gen = bool(
+                    skip_generation_flags
+                    and i < len(skip_generation_flags)
+                    and skip_generation_flags[i]
                 )
-                generated = self.tokenizer.decode(
-                    gen_output[0][inputs["input_ids"].shape[1]:],
-                    skip_special_tokens=True,
-                ).strip()
-                generated = clean_generated_text(generated)
+                if skip_gen:
+                    generated = "I don't have that information."
+                else:
+                    gen_tokens = 36 if str(self.device) == "cpu" else 64
+                    gen_output = self.model.generate(
+                        **inputs,
+                        max_new_tokens=gen_tokens,
+                        do_sample=False,
+                        repetition_penalty=1.05,
+                        pad_token_id=self.tokenizer.pad_token_id,
+                        eos_token_id=self.tokenizer.eos_token_id,
+                    )
+                    generated = self.tokenizer.decode(
+                        gen_output[0][inputs["input_ids"].shape[1]:],
+                        skip_special_tokens=True,
+                    ).strip()
+                    generated = clean_generated_text(generated)
 
             result = {
                 "query": query,

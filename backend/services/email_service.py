@@ -2,8 +2,11 @@
 Email service — handles sending OTP verification emails via SMTP.
 """
 
+import asyncio
 import random
 import smtplib
+import socket
+import ssl
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
@@ -11,6 +14,128 @@ from config.settings import get_settings
 from utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+
+def _connect_ipv4_socket(host: str, port: int, timeout: int, source_address=None):
+    """Connect preferring IPv4 (AF_INET) to avoid IPv6 blackholes/timeouts on Windows."""
+    err = None
+    for family in (socket.AF_INET, socket.AF_UNSPEC):
+        try:
+            infos = socket.getaddrinfo(host, port, family, socket.SOCK_STREAM)
+        except OSError as e:
+            err = e
+            continue
+        for res in infos:
+            af, socktype, proto, _, sa = res
+            sock = None
+            try:
+                sock = socket.socket(af, socktype, proto)
+                if timeout is not None:
+                    sock.settimeout(timeout)
+                if source_address:
+                    sock.bind(source_address)
+                sock.connect(sa)
+                return sock
+            except OSError as e:
+                err = e
+                if sock is not None:
+                    try:
+                        sock.close()
+                    except OSError:
+                        pass
+    if err is not None:
+        raise err
+    raise OSError(f"Could not resolve SMTP host: {host}:{port}")
+
+
+class _IPv4SMTP(smtplib.SMTP):
+    """SMTP client that prefers IPv4 sockets while preserving TLS SNI hostname."""
+
+    def _get_socket(self, host, port, timeout):
+        if timeout is not None and not timeout:
+            raise ValueError("Non-blocking socket (timeout=0) is not supported")
+        return _connect_ipv4_socket(host, port, timeout, self.source_address)
+
+
+class _IPv4SMTP_SSL(smtplib.SMTP_SSL):
+    """SMTP_SSL client that prefers IPv4 sockets while preserving TLS SNI hostname."""
+
+    def _get_socket(self, host, port, timeout):
+        if timeout is not None and not timeout:
+            raise ValueError("Non-blocking socket (timeout=0) is not supported")
+        sock = _connect_ipv4_socket(host, port, timeout, self.source_address)
+        return self.context.wrap_socket(sock, server_hostname=self._host)
+
+
+def _send_via_smtp(
+    msg: MIMEMultipart,
+    from_email: str,
+    to_email: str,
+    smtp_server: str,
+    smtp_port: int,
+    smtp_user: str,
+    smtp_pass: str,
+    timeout: int = 12,
+) -> None:
+    """
+    Send MIME email via SMTP trying standard OS dual-stack sockets first (465 SSL
+    and STARTTLS 587) with fast timeouts before falling back to IPv4-only sockets.
+    """
+    ctx = ssl.create_default_context()
+    alt_port = 465 if smtp_port != 465 else 587
+    attempts: list[tuple[int, bool, bool]] = [
+        (465, True, False),
+        (smtp_port, smtp_port == 465, False),
+        (alt_port, alt_port == 465, True),
+        (smtp_port, smtp_port == 465, True),
+    ]
+    # Deduplicate preserving order
+    seen_attempts: set[tuple[int, bool, bool]] = set()
+    unique_attempts: list[tuple[int, bool, bool]] = []
+    for a in attempts:
+        if a not in seen_attempts:
+            seen_attempts.add(a)
+            unique_attempts.append(a)
+
+    last_err: Exception | None = None
+    for port, use_ssl, prefer_v4 in unique_attempts:
+        server = None
+        try:
+            if use_ssl:
+                cls = _IPv4SMTP_SSL if prefer_v4 else smtplib.SMTP_SSL
+                server = cls(smtp_server, port, timeout=timeout, context=ctx)
+                server.ehlo()
+            else:
+                cls = _IPv4SMTP if prefer_v4 else smtplib.SMTP
+                server = cls(smtp_server, port, timeout=timeout)
+                server.ehlo()
+                server.starttls(context=ctx)
+                server.ehlo()
+
+            server.login(smtp_user, smtp_pass)
+            server.send_message(msg, from_addr=from_email, to_addrs=[to_email])
+            try:
+                server.quit()
+            except Exception:
+                try:
+                    server.close()
+                except Exception:
+                    pass
+            return
+        except Exception as e:
+            last_err = e
+            logger.warning(
+                "SMTP attempt failed (%s:%d, ssl=%s, ipv4=%s): %s",
+                smtp_server, port, use_ssl, prefer_v4, e,
+            )
+            if server is not None:
+                try:
+                    server.close()
+                except Exception:
+                    pass
+
+    if last_err is not None:
+        raise last_err
 
 
 def generate_otp() -> str:
@@ -122,11 +247,16 @@ def send_otp_email(to_email: str, otp_code: str) -> bool:
         msg["To"] = to_email
         msg.attach(MIMEText(html_content, "html"))
 
-        server = smtplib.SMTP(smtp_server, smtp_port, timeout=10)
-        server.starttls()
-        server.login(smtp_user, smtp_pass)
-        server.sendmail(from_email, [to_email], msg.as_string())
-        server.quit()
+        _send_via_smtp(
+            msg=msg,
+            from_email=from_email,
+            to_email=to_email,
+            smtp_server=smtp_server,
+            smtp_port=smtp_port,
+            smtp_user=smtp_user,
+            smtp_pass=smtp_pass,
+            timeout=12,
+        )
 
         logger.info("Verification OTP email sent successfully to %s via SMTP", to_email)
         return True
@@ -525,15 +655,51 @@ def send_evaluation_report_email(to_email: str, eval_data: dict) -> bool:
         msg["To"] = to_email
         msg.attach(MIMEText(html_content, "html"))
 
-        server = smtplib.SMTP(smtp_server, smtp_port, timeout=15)
-        server.starttls()
-        server.login(smtp_user, smtp_pass)
-        server.sendmail(from_email, [to_email], msg.as_string())
-        server.quit()
+        _send_via_smtp(
+            msg=msg,
+            from_email=from_email,
+            to_email=to_email,
+            smtp_server=smtp_server,
+            smtp_port=smtp_port,
+            smtp_user=smtp_user,
+            smtp_pass=smtp_pass,
+            timeout=12,
+        )
 
         logger.info("Evaluation Report email sent successfully to %s via SMTP!", to_email)
         return True
     except Exception as e:
         logger.error("Failed to send evaluation report email via SMTP to %s: %s", to_email, e)
+        return False
+
+
+async def send_evaluation_report_email_async(
+    to_email: str,
+    eval_data: dict,
+    max_wait_seconds: float = 12.0,
+) -> bool:
+    """
+    Dispatch evaluation report email off the event loop and wait briefly for confirmation
+    so slow SMTP handshakes never block the Evaluation API response.
+    """
+    if not to_email or "@" not in to_email:
+        return False
+
+    task = asyncio.create_task(asyncio.to_thread(send_evaluation_report_email, to_email, eval_data))
+    try:
+        return bool(await asyncio.wait_for(asyncio.shield(task), timeout=max_wait_seconds))
+    except asyncio.TimeoutError:
+        logger.warning(
+            "Evaluation email dispatch to %s exceeded %.0fs — continuing in background.",
+            to_email, max_wait_seconds,
+        )
+
+        def _on_done(bg_task: asyncio.Task) -> None:
+            try:
+                bg_task.result()
+            except Exception as exc:
+                logger.warning("Background evaluation email failed for %s: %s", to_email, exc)
+
+        task.add_done_callback(_on_done)
         return False
 

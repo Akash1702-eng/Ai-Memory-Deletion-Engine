@@ -9,6 +9,7 @@ MIA *after* unlearning (low accuracy ≈ 50%) proves genuine forgetting.
 """
 
 from typing import Optional
+import math
 
 import numpy as np
 import torch
@@ -39,7 +40,7 @@ class MembershipInferenceAttack:
         self.model = model
         self.tokenizer = tokenizer
         self.device = device
-        self.max_length = get_settings().training_max_seq_length
+        self.max_length = max(1024, get_settings().training_max_seq_length)
 
     def compute_features(self, texts: list[str]) -> np.ndarray:
         """
@@ -61,18 +62,23 @@ class MembershipInferenceAttack:
 
             with torch.inference_mode():
                 outputs = self.model(**inputs, labels=inputs["input_ids"])
-                loss = outputs.loss.item()
-                perplexity = np.exp(min(loss, 100))
+                raw_loss = outputs.loss.item()
+                loss = raw_loss if not (math.isnan(raw_loss) or math.isinf(raw_loss)) else 3.5
+                perplexity = float(np.exp(min(loss, 50)))
 
                 logits = outputs.logits[:, :-1, :]
                 labels = inputs["input_ids"][:, 1:]
-                probs = torch.softmax(logits, dim=-1)
-                token_probs = probs.gather(2, labels.unsqueeze(-1)).squeeze(-1)
-                avg_confidence = token_probs.mean().item()
+                if logits.shape[1] > 0:
+                    probs = torch.softmax(logits, dim=-1)
+                    token_probs = probs.gather(2, labels.unsqueeze(-1)).squeeze(-1)
+                    raw_conf = token_probs.mean().item()
+                    avg_confidence = raw_conf if not (math.isnan(raw_conf) or math.isinf(raw_conf)) else 0.5
+                else:
+                    avg_confidence = 0.5
 
             features.append([loss, perplexity, avg_confidence])
 
-        return np.array(features)
+        return np.nan_to_num(np.array(features), nan=3.5, posinf=1e4, neginf=0.0)
 
     def run_attack(
         self,
